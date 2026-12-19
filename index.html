@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Editor Lua — Autocomplete</title>
+
+<!-- CodeMirror -->
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/dracula.min.css">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/show-hint.min.css">
+
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #282a36;
+    color: #f8f8f2;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+  .header {
+    padding: 10px 20px;
+    background: #191a21;
+    border-bottom: 1px solid #44475a;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .header h1 { margin: 0; font-size: 16px; color: #bd93f9; font-weight: 600; }
+  .header .hint { font-size: 12px; color: #6272a4; }
+  .CodeMirror {
+    height: calc(100vh - 44px);
+    font-size: 14px;
+    font-family: 'Fira Code', 'Consolas', 'Monaco', monospace;
+  }
+  .CodeMirror-hints {
+    background: #282a36;
+    border: 1px solid #44475a;
+    border-radius: 6px;
+    box-shadow: 0 4px 20px rgba(0,0,0,0.5);
+  }
+  .CodeMirror-hint {
+    color: #f8f8f2;
+    padding: 4px 12px;
+    font-family: 'Fira Code', monospace;
+  }
+  .CodeMirror-hint-active {
+    background: #bd93f9;
+    color: #282a36;
+  }
+  .CodeMirror-hint:hover:not(.CodeMirror-hint-active) {
+    background: #44475a;
+  }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>🐺 Editor Lua</h1>
+  <div class="hint">Digite para autocompletar · Ctrl+Espaço forçar · Tab/Enter aceitar · Esc fechar</div>
+</div>
+
+<textarea id="editor">-- Editor Lua com autocomplete
+-- Experimente digitar: pri, tab, str, mat, fun, loc...
+
+local function hello(nome)
+  print("Olá, " .. nome .. "!")
+end
+
+for i = 1, 5 do
+  hello("mundo " .. i)
+end</textarea>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/lua/lua.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/hint/show-hint.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/matchbrackets.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/addon/edit/closebrackets.min.js"></script>
+
+<script>
+// ===== Lista de completions do Lua =====
+var LUA_COMPLETIONS = [
+  // Palavras-chave
+  "and", "break", "do", "else", "elseif", "end", "false", "for", "function",
+  "goto", "if", "in", "local", "nil", "not", "or", "repeat", "return",
+  "then", "true", "until", "while",
+
+  // Globais básicos
+  "print", "pairs", "ipairs", "tostring", "tonumber", "type", "next",
+  "select", "require", "pcall", "xpcall", "error", "assert",
+  "setmetatable", "getmetatable", "rawget", "rawset", "rawequal", "rawlen",
+
+  // coroutine
+  "coroutine.create", "coroutine.resume", "coroutine.yield",
+  "coroutine.status", "coroutine.running", "coroutine.wrap",
+
+  // table
+  "table.insert", "table.remove", "table.sort", "table.concat",
+  "table.unpack", "table.pack", "table.move", "table.maxn",
+
+  // string
+  "string.format", "string.sub", "string.len", "string.upper", "string.lower",
+  "string.rep", "string.find", "string.gsub", "string.match", "string.gmatch",
+  "string.byte", "string.char", "string.reverse",
+
+  // math
+  "math.floor", "math.ceil", "math.random", "math.abs", "math.max", "math.min",
+  "math.sqrt", "math.sin", "math.cos", "math.tan", "math.pi", "math.huge",
+
+  // io / os
+  "io.write", "io.read", "io.open", "io.close",
+  "os.time", "os.date", "os.clock", "os.exit", "os.getenv",
+
+  // utf8 / debug
+  "utf8.char", "utf8.codepoint", "utf8.len",
+  "debug.traceback", "debug.getinfo"
+];
+
+// ===== Helper de autocomplete =====
+CodeMirror.registerHelper("hint", "lua", function(editor) {
+  var cur = editor.getCursor();
+  var line = editor.getLine(cur.line);
+  var before = line.slice(0, cur.ch);
+
+  var search, fromCh;
+
+  // Se o usuário digitou "algo." mostra só métodos daquele módulo
+  var dotMatch = before.match(/(\w+)\.(\w*)$/);
+  if (dotMatch) {
+    search = dotMatch[1] + "." + dotMatch[2];
+    fromCh = cur.ch - dotMatch[1].length - 1 - dotMatch[2].length;
+  } else {
+    var wordMatch = before.match(/(\w+)$/);
+    if (!wordMatch) return; // nada para autocompletar
+    search = wordMatch[1];
+    fromCh = cur.ch - wordMatch[1].length;
+  }
+
+  search = search.toLowerCase();
+
+  var results = LUA_COMPLETIONS
+    .filter(function(x) { return x.toLowerCase().indexOf(search) === 0; })
+    .map(function(x) { return { text: x }; });
+
+  return {
+    list: results,
+    from: CodeMirror.Pos(cur.line, fromCh),
+    to: CodeMirror.Pos(cur.line, cur.ch)
+  };
+});
+
+// ===== Comando de autocomplete =====
+CodeMirror.commands.autocomplete = function(cm) {
+  cm.showHint({ hint: CodeMirror.hint.lua, completeSingle: false });
+};
+
+// ===== Inicializa o editor =====
+var editor = CodeMirror.fromTextArea(document.getElementById("editor"), {
+  mode: "lua",
+  theme: "dracula",
+  lineNumbers: true,
+  indentUnit: 2,
+  tabSize: 2,
+  indentWithTabs: false,
+  matchBrackets: true,
+  autoCloseBrackets: true,
+  extraKeys: {
+    "Ctrl-Space": "autocomplete"
+  }
+});
+
+// ===== Auto-disparo ao digitar =====
+editor.on("keyup", function(cm, e) {
+  if (cm.state.completionActive) return;
+
+  var key = e.key;
+  var isWordChar = key && key.length === 1 && /[a-zA-Z0-9_.]/.test(key);
+
+  if (isWordChar || key === "Backspace") {
+    cm.showHint({
+      hint: CodeMirror.hint.lua,
+      completeSingle: false
+    });
+  }
+});
+
+// Ajusta o editor ao redimensionar a janela
+window.addEventListener("resize", function() { editor.refresh(); });
+</script>
+
+</body>
+</html>
